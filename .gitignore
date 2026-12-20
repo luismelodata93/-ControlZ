@@ -1,0 +1,21 @@
+# Entorno virtual
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Bases de datos
+*.db
+*.sqlite
+*.sqlite3
+
+# Entorno local
+.env
+
+# VS Code
+.vscode/
+
+# Backups
+backups/
