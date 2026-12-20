@@ -1,35 +1,45 @@
-import unittest
+from tests.test_base import BaseTestCase
 
-from database.connection import get_connection, initialize_database
+from database.connection import get_connection
 
 
-class TestDatabase(unittest.TestCase):
-
-    def setUp(self):
-        initialize_database()
+class TestDatabase(BaseTestCase):
 
     def test_connection(self):
         connection = get_connection()
-        self.assertIsNotNone(connection)
-        connection.close()
+
+        try:
+            self.assertIsNotNone(connection)
+
+            result = connection.execute(
+                "SELECT 1"
+            ).fetchone()[0]
+
+            self.assertEqual(result, 1)
+
+        finally:
+            connection.close()
 
     def test_tables_exist(self):
         connection = get_connection()
 
-        tables = connection.execute("""
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table'
-        """).fetchall()
+        try:
+            tables = connection.execute("""
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table'
+            """).fetchall()
 
-        table_names = [table["name"] for table in tables]
+            table_names = [table["name"] for table in tables]
 
-        self.assertIn("users", table_names)
-        self.assertIn("categories", table_names)
-        self.assertIn("products", table_names)
+            self.assertIn("users", table_names)
+            self.assertIn("categories", table_names)
+            self.assertIn("products", table_names)
 
-        connection.close()
+        finally:
+            connection.close()
 
 
 if __name__ == "__main__":
+    import unittest
     unittest.main()

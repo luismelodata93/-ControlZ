@@ -1,6 +1,5 @@
-import unittest
+from tests.test_base import BaseTestCase
 
-from database.connection import get_connection
 from database.products import (
     create_product,
     get_all_products,
@@ -10,21 +9,14 @@ from database.products import (
 )
 
 
-class TestProducts(unittest.TestCase):
+class TestProducts(BaseTestCase):
 
     def setUp(self):
-        self.connection = get_connection()
+        super().setUp()
 
-        with self.connection:
-            self.connection.execute(
-                "DELETE FROM products WHERE code = 'TEST001'"
-            )
+        categories = self.connection_categories()
 
-            category = self.connection.execute(
-                "SELECT id FROM categories WHERE name = 'Costilla'"
-            ).fetchone()
-
-            self.category_id = category["id"]
+        self.category_id = categories
 
         self.product_id = create_product(
             "TEST001",
@@ -34,15 +26,20 @@ class TestProducts(unittest.TestCase):
             5000,
         )
 
-    def tearDown(self):
-        self.connection.close()
+    def connection_categories(self):
+        from database.connection import get_connection
 
         connection = get_connection()
-        connection.execute(
-            "DELETE FROM products WHERE code = 'TEST001'"
-        )
-        connection.commit()
-        connection.close()
+
+        try:
+            category = connection.execute(
+                "SELECT id FROM categories WHERE name = 'Costilla'"
+            ).fetchone()
+
+            return category["id"]
+
+        finally:
+            connection.close()
 
     def test_create_product(self):
         product = get_product_by_id(self.product_id)
@@ -52,7 +49,7 @@ class TestProducts(unittest.TestCase):
     def test_get_all_products(self):
         products = get_all_products()
 
-        self.assertGreaterEqual(len(products), 8)
+        self.assertEqual(len(products), 9)
 
     def test_update_product(self):
         result = update_product(
@@ -77,15 +74,15 @@ class TestProducts(unittest.TestCase):
         active_products = get_all_products()
         all_products = get_all_products(include_inactive=True)
 
-        self.assertTrue(result)
-        self.assertEqual(product["is_active"], 0)
-
         active_ids = [p["id"] for p in active_products]
         all_ids = [p["id"] for p in all_products]
 
+        self.assertTrue(result)
+        self.assertEqual(product["is_active"], 0)
         self.assertNotIn(self.product_id, active_ids)
         self.assertIn(self.product_id, all_ids)
 
 
 if __name__ == "__main__":
+    import unittest
     unittest.main()
