@@ -7,6 +7,10 @@ from database.sales import (
     get_sale_by_id,
     cancel_sale,
 )
+from database.financial_accounts import (
+    create_financial_account,
+    get_financial_account_by_id,
+)
 
 
 class TestSales(BaseTestCase):
@@ -17,15 +21,31 @@ class TestSales(BaseTestCase):
         connection = get_connection()
 
         try:
-            # Obtener un producto del catálogo de pruebas.
             product = connection.execute(
-                "SELECT id, sale_price FROM products WHERE is_active = 1 LIMIT 1"
+                """
+                SELECT id, sale_price
+                FROM products
+                WHERE is_active = 1
+                  AND product_type = 'product'
+                LIMIT 1
+                """
             ).fetchone()
 
             self.product_id = product["id"]
             self.product_price = product["sale_price"]
 
-            # Obtener el cliente predeterminado.
+            connection.execute(
+                """
+                INSERT INTO inventory (
+                    product_id,
+                    stock_quantity,
+                    minimum_stock
+                )
+                VALUES (?, 100, 5)
+                """,
+                (self.product_id,),
+            )
+
             person_id = connection.execute(
                 """
                 INSERT INTO persons (
@@ -57,6 +77,12 @@ class TestSales(BaseTestCase):
         finally:
             connection.close()
 
+        self.account_id = create_financial_account(
+            "Caja principal",
+            "cash",
+            0,
+        )
+
     def create_test_sale(self):
         return create_sale(
             items=[
@@ -67,6 +93,7 @@ class TestSales(BaseTestCase):
             ],
             payments=[
                 {
+                    "account_id": self.account_id,
                     "payment_method": "cash",
                     "amount": self.product_price * 2,
                 }
@@ -74,15 +101,34 @@ class TestSales(BaseTestCase):
             third_party_id=self.customer_id,
         )
 
+    def get_stock(self):
+        connection = get_connection()
+        try:
+            result = connection.execute(
+                """
+                SELECT stock_quantity
+                FROM inventory
+                WHERE product_id = ?
+                """,
+                (self.product_id,),
+            ).fetchone()
+
+            return result["stock_quantity"]
+        finally:
+            connection.close()
+
     def test_create_sale(self):
         sale_id = self.create_test_sale()
-
         result = get_sale_by_id(sale_id)
 
         self.assertIsNotNone(result)
         self.assertEqual(result["sale"]["status"], "paid")
         self.assertEqual(len(result["details"]), 1)
         self.assertEqual(len(result["payments"]), 1)
+        self.assertEqual(
+            result["payments"][0]["account_id"],
+            self.account_id,
+        )
 
     def test_sale_number_generation(self):
         first_sale = self.create_test_sale()
@@ -96,7 +142,6 @@ class TestSales(BaseTestCase):
 
     def test_sale_calculation(self):
         sale_id = self.create_test_sale()
-
         result = get_sale_by_id(sale_id)
 
         expected_total = self.product_price * 2
@@ -114,6 +159,7 @@ class TestSales(BaseTestCase):
             ],
             payments=[
                 {
+                    "account_id": self.account_id,
                     "payment_method": "cash",
                     "amount": self.product_price,
                 }
@@ -124,6 +170,22 @@ class TestSales(BaseTestCase):
         result = get_sale_by_id(sale_id)
 
         self.assertEqual(result["sale"]["status"], "partial")
+
+    def test_pending_sale(self):
+        sale_id = create_sale(
+            items=[
+                {
+                    "product_id": self.product_id,
+                    "quantity": 1,
+                }
+            ],
+            payments=[],
+            third_party_id=self.customer_id,
+        )
+
+        result = get_sale_by_id(sale_id)
+
+        self.assertEqual(result["sale"]["status"], "pending")
 
     def test_reject_payment_above_total(self):
         with self.assertRaises(ValueError):
@@ -136,6 +198,7 @@ class TestSales(BaseTestCase):
                 ],
                 payments=[
                     {
+                        "account_id": self.account_id,
                         "payment_method": "cash",
                         "amount": self.product_price + 1000,
                     }
@@ -144,6 +207,42 @@ class TestSales(BaseTestCase):
             )
 
         self.assertEqual(len(get_all_sales()), 0)
+
+    def test_sale_decreases_inventory(self):
+        initial_stock = self.get_stock()
+
+        self.create_test_sale()
+
+        self.assertEqual(
+            self.get_stock(),
+            initial_stock - 2,
+        )
+
+    def test_sale_registers_financial_income(self):
+        self.create_test_sale()
+
+        account = get_financial_account_by_id(self.account_id)
+
+        self.assertEqual(
+            account["current_balance"],
+            self.product_price * 2,
+        )
+
+    def test_reject_sale_without_stock(self):
+        with self.assertRaises(ValueError):
+            create_sale(
+                items=[
+                    {
+                        "product_id": self.product_id,
+                        "quantity": 101,
+                    }
+                ],
+                payments=[],
+                third_party_id=self.customer_id,
+            )
+
+        self.assertEqual(len(get_all_sales()), 0)
+        self.assertEqual(self.get_stock(), 100)
 
     def test_cancel_sale(self):
         sale_id = self.create_test_sale()
@@ -154,9 +253,25 @@ class TestSales(BaseTestCase):
         self.assertEqual(len(get_all_sales()), 0)
         self.assertEqual(len(get_all_sales(include_cancelled=True)), 1)
 
-    def test_get_sale_by_id(self):
+    def test_cancel_sale_restores_inventory(self):
+        initial_stock = self.get_stock()
+
+        sale_id = self.create_test_sale()
+        cancel_sale(sale_id)
+
+        self.assertEqual(self.get_stock(), initial_stock)
+
+    def test_cancel_sale_reverses_income(self):
         sale_id = self.create_test_sale()
 
+        cancel_sale(sale_id)
+
+        account = get_financial_account_by_id(self.account_id)
+
+        self.assertEqual(account["current_balance"], 0)
+
+    def test_get_sale_by_id(self):
+        sale_id = self.create_test_sale()
         result = get_sale_by_id(sale_id)
 
         self.assertEqual(result["sale"]["id"], sale_id)
@@ -171,6 +286,7 @@ class TestSales(BaseTestCase):
             ],
             payments=[
                 {
+                    "account_id": self.account_id,
                     "payment_method": "cash",
                     "amount": self.product_price,
                 }

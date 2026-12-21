@@ -1,4 +1,5 @@
 from database.connection import get_connection
+from database.financial_accounts import _register_financial_movement
 
 
 DEFAULT_CUSTOMER_DOCUMENT = "222222222"
@@ -34,16 +35,21 @@ def _generate_sale_number(connection):
     ).fetchone()
 
     next_number = (last_sale["last_number"] or 0) + 1
-
     return f"DR{next_number:05d}"
 
 
-def create_sale(items, payments, third_party_id=None, discount=0):
+def create_sale(items, payments=None, third_party_id=None, discount=0):
     if not items:
         raise ValueError("La venta debe contener al menos un producto.")
 
     if discount < 0:
         raise ValueError("El descuento no puede ser negativo.")
+
+    if payments is None:
+        payments = []
+
+    if not isinstance(payments, list):
+        raise ValueError("Los pagos deben proporcionarse como una lista.")
 
     connection = get_connection()
 
@@ -73,7 +79,7 @@ def create_sale(items, payments, third_party_id=None, discount=0):
         for item in items:
             product = connection.execute(
                 """
-                SELECT id, name, sale_price
+                SELECT id, name, sale_price, product_type
                 FROM products
                 WHERE id = ?
                   AND is_active = 1
@@ -107,6 +113,7 @@ def create_sale(items, payments, third_party_id=None, discount=0):
                 {
                     "product_id": product["id"],
                     "product_name": product["name"],
+                    "product_type": product["product_type"],
                     "quantity": quantity,
                     "unit_price": unit_price,
                     "discount": item_discount,
@@ -122,10 +129,31 @@ def create_sale(items, payments, third_party_id=None, discount=0):
         total_paid = 0
 
         for payment in payments:
-            if payment["amount"] <= 0:
-                raise ValueError("El valor de cada pago debe ser mayor que cero.")
+            if not isinstance(payment, dict):
+                raise ValueError("Cada pago debe ser un diccionario.")
 
-            total_paid += payment["amount"]
+            account_id = payment.get("account_id")
+            amount = payment.get("amount")
+            payment_method = payment.get("payment_method")
+
+            if (
+                not isinstance(account_id, int)
+                or isinstance(account_id, bool)
+                or account_id <= 0
+            ):
+                raise ValueError("La cuenta financiera no es válida.")
+
+            if (
+                not isinstance(amount, int)
+                or isinstance(amount, bool)
+                or amount <= 0
+            ):
+                raise ValueError("El valor de cada pago debe ser un entero mayor que cero.")
+
+            if payment_method not in ("cash", "transfer", "card", "other"):
+                raise ValueError("Método de pago no válido.")
+
+            total_paid += amount
 
         if total_paid > total:
             raise ValueError("Los pagos superan el total de la venta.")
@@ -188,19 +216,91 @@ def create_sale(items, payments, third_party_id=None, discount=0):
                 ),
             )
 
+            # Los servicios no modifican el inventario.
+            if detail["product_type"] == "product":
+                inventory = connection.execute(
+                    """
+                    SELECT stock_quantity
+                    FROM inventory
+                    WHERE product_id = ?
+                    """,
+                    (detail["product_id"],),
+                ).fetchone()
+
+                if inventory is None:
+                    raise ValueError(
+                        f"El producto {detail['product_id']} "
+                        "no tiene registro de inventario."
+                    )
+
+                previous_stock = inventory["stock_quantity"]
+                new_stock = previous_stock - detail["quantity"]
+
+                if new_stock < 0:
+                    raise ValueError(
+                        f"Existencias insuficientes para "
+                        f"{detail['product_name']}."
+                    )
+
+                connection.execute(
+                    """
+                    UPDATE inventory
+                    SET stock_quantity = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE product_id = ?
+                    """,
+                    (new_stock, detail["product_id"]),
+                )
+
+                connection.execute(
+                    """
+                    INSERT INTO inventory_movements (
+                        product_id,
+                        movement_type,
+                        quantity,
+                        previous_stock,
+                        new_stock,
+                        reference,
+                        notes
+                    )
+                    VALUES (?, 'sale', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        detail["product_id"],
+                        detail["quantity"],
+                        previous_stock,
+                        new_stock,
+                        sale_number,
+                        f"Salida por venta {sale_number}",
+                    ),
+                )
+
+        # Registrar ingresos y pagos.
         for payment in payments:
+            _register_financial_movement(
+                connection=connection,
+                account_id=payment["account_id"],
+                movement_type="income",
+                amount=payment["amount"],
+                reference_type="sale",
+                reference_id=sale_id,
+                notes=f"Ingreso por venta {sale_number}",
+            )
+
             connection.execute(
                 """
                 INSERT INTO payments (
                     sale_id,
+                    account_id,
                     payment_method,
                     amount,
                     reference
                 )
-                VALUES (?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?)
                 """,
                 (
                     sale_id,
+                    payment["account_id"],
                     payment["payment_method"],
                     payment["amount"],
                     payment.get("reference"),
@@ -208,7 +308,6 @@ def create_sale(items, payments, third_party_id=None, discount=0):
             )
 
         connection.commit()
-
         return sale_id
 
     except Exception:
@@ -310,19 +409,129 @@ def cancel_sale(sale_id):
     try:
         connection.execute("BEGIN IMMEDIATE")
 
-        cursor = connection.execute(
+        sale = connection.execute(
+            """
+            SELECT *
+            FROM sales
+            WHERE id = ?
+            """,
+            (sale_id,),
+        ).fetchone()
+
+        if sale is None:
+            raise ValueError("La venta no existe.")
+
+        if sale["status"] == "cancelled":
+            raise ValueError("La venta ya está anulada.")
+
+        details = connection.execute(
+            """
+            SELECT
+                sd.product_id,
+                sd.product_name,
+                sd.quantity,
+                p.product_type
+            FROM sale_details sd
+            INNER JOIN products p ON p.id = sd.product_id
+            WHERE sd.sale_id = ?
+            """,
+            (sale_id,),
+        ).fetchall()
+
+        # Devolver al inventario los productos físicos.
+        for detail in details:
+            if detail["product_type"] != "product":
+                continue
+
+            inventory = connection.execute(
+                """
+                SELECT stock_quantity
+                FROM inventory
+                WHERE product_id = ?
+                """,
+                (detail["product_id"],),
+            ).fetchone()
+
+            if inventory is None:
+                raise ValueError(
+                    f"El producto {detail['product_id']} "
+                    "no tiene registro de inventario."
+                )
+
+            previous_stock = inventory["stock_quantity"]
+            new_stock = previous_stock + detail["quantity"]
+
+            connection.execute(
+                """
+                UPDATE inventory
+                SET stock_quantity = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE product_id = ?
+                """,
+                (new_stock, detail["product_id"]),
+            )
+
+            connection.execute(
+                """
+                INSERT INTO inventory_movements (
+                    product_id,
+                    movement_type,
+                    quantity,
+                    previous_stock,
+                    new_stock,
+                    reference,
+                    notes
+                )
+                VALUES (?, 'sale_return', ?, ?, ?, ?, ?)
+                """,
+                (
+                    detail["product_id"],
+                    detail["quantity"],
+                    previous_stock,
+                    new_stock,
+                    sale["sale_number"],
+                    f"Devolución por anulación de venta {sale['sale_number']}",
+                ),
+            )
+
+        # Revertir los ingresos recibidos.
+        payments = connection.execute(
+            """
+            SELECT account_id, amount
+            FROM payments
+            WHERE sale_id = ?
+            """,
+            (sale_id,),
+        ).fetchall()
+
+        for payment in payments:
+            if payment["account_id"] is None:
+                raise ValueError(
+                    "No se puede anular automáticamente una venta "
+                    "con pagos históricos sin cuenta financiera."
+                )
+
+            _register_financial_movement(
+                connection=connection,
+                account_id=payment["account_id"],
+                movement_type="expense",
+                amount=payment["amount"],
+                reference_type="sale_cancellation",
+                reference_id=sale_id,
+                notes=f"Reversión de venta {sale['sale_number']}",
+            )
+
+        connection.execute(
             """
             UPDATE sales
             SET status = 'cancelled'
             WHERE id = ?
-              AND status != 'cancelled'
             """,
             (sale_id,),
         )
 
         connection.commit()
-
-        return cursor.rowcount > 0
+        return True
 
     except Exception:
         connection.rollback()

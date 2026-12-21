@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS sale_details (
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sale_id INTEGER NOT NULL,
+    account_id INTEGER,
 
     payment_method TEXT NOT NULL
         CHECK (
@@ -204,13 +205,14 @@ CREATE TABLE IF NOT EXISTS payments (
         CHECK (amount > 0),
 
     payment_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
     reference TEXT,
-
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (sale_id)
-        REFERENCES sales(id)
+        REFERENCES sales(id),
+
+    FOREIGN KEY (account_id)
+        REFERENCES financial_accounts(id)
 );
 
 -- ==========================================
