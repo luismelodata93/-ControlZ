@@ -513,3 +513,52 @@ ON financial_movements(created_at);
 
 CREATE INDEX IF NOT EXISTS idx_financial_movements_type
 ON financial_movements(movement_type);
+
+-- ============================================
+-- CONTROL DE GASTOS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    expense_number TEXT NOT NULL UNIQUE,
+
+    account_id INTEGER NOT NULL,
+
+    category TEXT NOT NULL,
+
+    description TEXT NOT NULL,
+
+    amount INTEGER NOT NULL
+        CHECK (amount > 0),
+
+    expense_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    reference TEXT,
+
+    notes TEXT,
+
+    status TEXT NOT NULL DEFAULT 'paid'
+        CHECK (
+            status IN ('paid', 'cancelled')
+        ),
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (account_id)
+        REFERENCES financial_accounts(id)
+);
+
+
+-- ============================================
+-- ÍNDICES DE GASTOS
+-- ============================================
+
+CREATE INDEX IF NOT EXISTS idx_expenses_date
+ON expenses(expense_date);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_category
+ON expenses(category);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_status
+ON expenses(status);

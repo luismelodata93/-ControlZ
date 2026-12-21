@@ -323,5 +323,3 @@ def get_financial_movements(
 
     finally:
         connection.close()
-        
-
