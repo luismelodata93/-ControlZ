@@ -231,3 +231,283 @@ ON sale_details(sale_id);
 
 CREATE INDEX IF NOT EXISTS idx_payments_sale
 ON payments(sale_id);
+
+-- ============================================
+-- CONTROL DE INVENTARIO
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL UNIQUE,
+    stock_quantity REAL NOT NULL DEFAULT 0
+        CHECK (stock_quantity >= 0),
+    minimum_stock REAL NOT NULL DEFAULT 0
+        CHECK (minimum_stock >= 0),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (product_id)
+        REFERENCES products(id)
+);
+
+
+CREATE TABLE IF NOT EXISTS inventory_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    movement_type TEXT NOT NULL
+        CHECK (
+            movement_type IN (
+                'purchase',
+                'sale',
+                'adjustment_in',
+                'adjustment_out',
+                'sale_return',
+                'purchase_return'
+            )
+        ),
+    quantity REAL NOT NULL
+        CHECK (quantity > 0),
+    previous_stock REAL NOT NULL
+        CHECK (previous_stock >= 0),
+    new_stock REAL NOT NULL
+        CHECK (new_stock >= 0),
+    reference TEXT,
+    purchase_id INTEGER,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (product_id)
+        REFERENCES products(id),
+
+    FOREIGN KEY (purchase_id)
+        REFERENCES purchases(id)
+);
+
+
+-- ============================================
+-- ÍNDICES DE INVENTARIO
+-- ============================================
+
+CREATE INDEX IF NOT EXISTS idx_inventory_product
+ON inventory(product_id);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_product
+ON inventory_movements(product_id);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_date
+ON inventory_movements(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_movements_type
+ON inventory_movements(movement_type);
+
+
+-- ============================================
+-- COMPRAS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS purchases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    purchase_number TEXT NOT NULL UNIQUE,
+    third_party_id INTEGER NOT NULL,
+
+    invoice_number TEXT NOT NULL,
+    purchase_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    payment_condition TEXT NOT NULL
+        CHECK (
+            payment_condition IN ('cash', 'credit', 'partial')
+        ),
+
+    subtotal INTEGER NOT NULL DEFAULT 0
+        CHECK (subtotal >= 0),
+
+    discount INTEGER NOT NULL DEFAULT 0
+        CHECK (discount >= 0),
+
+    total INTEGER NOT NULL DEFAULT 0
+        CHECK (total >= 0),
+
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (
+            status IN ('draft', 'confirmed', 'cancelled')
+        ),
+
+    notes TEXT,
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (third_party_id)
+        REFERENCES third_parties(id)
+);
+
+
+-- ============================================
+-- DETALLES DE COMPRAS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS purchase_details (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    purchase_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+
+    product_name TEXT NOT NULL,
+
+    quantity REAL NOT NULL
+        CHECK (quantity > 0),
+
+    unit_cost INTEGER NOT NULL
+        CHECK (unit_cost >= 0),
+
+    discount INTEGER NOT NULL DEFAULT 0
+        CHECK (discount >= 0),
+
+    subtotal INTEGER NOT NULL
+        CHECK (subtotal >= 0),
+
+    FOREIGN KEY (purchase_id)
+        REFERENCES purchases(id),
+
+    FOREIGN KEY (product_id)
+        REFERENCES products(id)
+);
+
+
+-- ============================================
+-- PAGOS DE COMPRAS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS purchase_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    purchase_id INTEGER NOT NULL,
+    account_id INTEGER NOT NULL,
+
+    payment_method TEXT NOT NULL
+        CHECK (
+            payment_method IN (
+                'cash',
+                'transfer',
+                'card',
+                'other'
+            )
+        ),
+
+    amount INTEGER NOT NULL
+        CHECK (amount > 0),
+
+    payment_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    reference TEXT,
+    notes TEXT,
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (purchase_id)
+        REFERENCES purchases(id),
+
+    FOREIGN KEY (account_id)
+        REFERENCES financial_accounts(id)
+);
+
+
+-- ============================================
+-- ÍNDICES DE COMPRAS
+-- ============================================
+
+CREATE INDEX IF NOT EXISTS idx_purchases_supplier
+ON purchases(third_party_id);
+
+CREATE INDEX IF NOT EXISTS idx_purchases_date
+ON purchases(purchase_date);
+
+CREATE INDEX IF NOT EXISTS idx_purchases_status
+ON purchases(status);
+
+CREATE INDEX IF NOT EXISTS idx_purchase_details_purchase
+ON purchase_details(purchase_id);
+
+CREATE INDEX IF NOT EXISTS idx_purchase_details_product
+ON purchase_details(product_id);
+
+CREATE INDEX IF NOT EXISTS idx_purchase_payments_purchase
+ON purchase_payments(purchase_id);
+
+
+
+-- ============================================
+-- CUENTAS FINANCIERAS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS financial_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    account_name TEXT NOT NULL,
+
+    account_type TEXT NOT NULL
+        CHECK (
+            account_type IN (
+                'cash',
+                'bank',
+                'digital_wallet',
+                'other'
+            )
+        ),
+
+    opening_balance INTEGER NOT NULL DEFAULT 0
+        CHECK (opening_balance >= 0),
+
+    current_balance INTEGER NOT NULL DEFAULT 0,
+
+    is_active INTEGER NOT NULL DEFAULT 1,
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+
+-- ============================================
+-- MOVIMIENTOS FINANCIEROS
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS financial_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    account_id INTEGER NOT NULL,
+
+    movement_type TEXT NOT NULL
+        CHECK (
+            movement_type IN (
+                'income',
+                'expense'
+            )
+        ),
+
+    amount INTEGER NOT NULL
+        CHECK (amount > 0),
+
+    reference_type TEXT,
+    reference_id INTEGER,
+
+    notes TEXT,
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (account_id)
+        REFERENCES financial_accounts(id)
+);
+
+
+-- ============================================
+-- ÍNDICES FINANCIEROS
+-- ============================================
+
+CREATE INDEX IF NOT EXISTS idx_financial_movements_account
+ON financial_movements(account_id);
+
+CREATE INDEX IF NOT EXISTS idx_financial_movements_date
+ON financial_movements(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_financial_movements_type
+ON financial_movements(movement_type);
