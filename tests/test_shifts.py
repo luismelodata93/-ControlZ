@@ -182,3 +182,15 @@ def test_get_shift_summary_without_movements(test_database):
     assert summary["cash_expenses"] == 0
     assert summary["expenses_total"] == 0
     assert summary["expected_cash"] == 50000
+
+def test_daily_summary_with_morning_and_afternoon_shifts(test_database):
+    shifts.open_shift("2026-12-21", "morning", 50000)
+    shifts.open_shift("2026-12-21", "afternoon", 30000)
+
+    result = shifts.get_daily_summary("2026-12-21")
+
+    assert result["date"] == "2026-12-21"
+    assert len(result["shifts"]) == 2
+    assert result["opening_cash"] == 80000
+    assert result["sales_total_paid"] == 0
+    assert result["expenses_total"] == 0
