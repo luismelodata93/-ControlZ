@@ -38,7 +38,7 @@ def _generate_sale_number(connection):
     return f"DR{next_number:05d}"
 
 
-def create_sale(items, payments=None, third_party_id=None, discount=0):
+def create_sale(items, shift_id, payments=None, third_party_id=None, discount=0):
     if not items:
         raise ValueError("La venta debe contener al menos un producto.")
 
@@ -55,6 +55,20 @@ def create_sale(items, payments=None, third_party_id=None, discount=0):
 
     try:
         connection.execute("BEGIN IMMEDIATE")
+
+        # Verificar que el turno exista y permanezca abierto.
+        shift = connection.execute(
+            """
+            SELECT id
+            FROM cash_shifts
+            WHERE id = ?
+              AND status = 'open'
+            """,
+            (shift_id,),
+        ).fetchone()
+
+        if shift is None:
+            raise ValueError("El turno no existe o ya está cerrado.")
 
         if third_party_id is None:
             third_party_id = _get_default_customer(connection)
@@ -172,16 +186,18 @@ def create_sale(items, payments=None, third_party_id=None, discount=0):
             INSERT INTO sales (
                 sale_number,
                 third_party_id,
+                shift_id,
                 subtotal,
                 discount,
                 total,
                 status
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 sale_number,
                 third_party_id,
+                shift_id,
                 subtotal,
                 discount,
                 total,
@@ -292,15 +308,17 @@ def create_sale(items, payments=None, third_party_id=None, discount=0):
                 INSERT INTO payments (
                     sale_id,
                     account_id,
+                    shift_id,
                     payment_method,
                     amount,
                     reference
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sale_id,
                     payment["account_id"],
+                    shift_id,
                     payment["payment_method"],
                     payment["amount"],
                     payment.get("reference"),

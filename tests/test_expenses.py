@@ -1,9 +1,11 @@
 from tests.test_base import BaseTestCase
 
+from database.connection import get_connection
 from database.financial_accounts import (
     create_financial_account,
     get_financial_account_by_id,
 )
+from database.shifts import open_shift, close_shift
 from database.expenses import (
     create_expense,
     get_all_expenses,
@@ -23,6 +25,13 @@ class TestExpenses(BaseTestCase):
             1000000,
         )
 
+        self.shift = open_shift(
+            shift_date="2026-12-21",
+            shift_type="morning",
+            opening_cash=50000,
+        )
+        self.shift_id = self.shift["id"]
+
     def test_create_expense(self):
         expense_id = create_expense(
             account_id=self.account_id,
@@ -38,7 +47,39 @@ class TestExpenses(BaseTestCase):
         self.assertEqual(expense["expense_number"], "EG00001")
         self.assertEqual(expense["amount"], 150000)
         self.assertEqual(expense["status"], "paid")
+        self.assertIsNone(expense["shift_id"])
         self.assertEqual(account["current_balance"], 850000)
+
+    def test_create_expense_associated_with_open_shift(self):
+        expense_id = create_expense(
+            account_id=self.account_id,
+            category="Transporte",
+            description="Mensajería del turno",
+            amount=25000,
+            shift_id=self.shift_id,
+        )
+
+        expense = get_expense_by_id(expense_id)
+
+        self.assertEqual(expense["shift_id"], self.shift_id)
+
+    def test_reject_expense_for_closed_shift(self):
+        close_shift(
+            shift_id=self.shift_id,
+            closing_cash=50000,
+            expected_cash=50000,
+        )
+
+        with self.assertRaises(ValueError):
+            create_expense(
+                account_id=self.account_id,
+                category="Transporte",
+                description="Gasto posterior al cierre",
+                amount=25000,
+                shift_id=self.shift_id,
+            )
+
+        self.assertEqual(len(get_all_expenses()), 0)
 
     def test_get_all_expenses(self):
         create_expense(
@@ -51,6 +92,27 @@ class TestExpenses(BaseTestCase):
         expenses = get_all_expenses()
 
         self.assertEqual(len(expenses), 1)
+
+    def test_get_expenses_by_shift(self):
+        create_expense(
+            account_id=self.account_id,
+            category="Transporte",
+            description="Gasto del turno",
+            amount=20000,
+            shift_id=self.shift_id,
+        )
+
+        create_expense(
+            account_id=self.account_id,
+            category="Administración",
+            description="Gasto general",
+            amount=30000,
+        )
+
+        expenses = get_all_expenses(shift_id=self.shift_id)
+
+        self.assertEqual(len(expenses), 1)
+        self.assertEqual(expenses[0]["shift_id"], self.shift_id)
 
     def test_reject_expense_without_sufficient_balance(self):
         with self.assertRaises(ValueError):

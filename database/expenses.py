@@ -12,7 +12,6 @@ def _generate_expense_number(connection):
     ).fetchone()
 
     next_number = (last_expense["last_number"] or 0) + 1
-
     return f"EG{next_number:05d}"
 
 
@@ -24,8 +23,14 @@ def create_expense(
     expense_date=None,
     reference=None,
     notes=None,
+    shift_id=None,
 ):
-    """Registra un gasto y descuenta el dinero de la cuenta."""
+    """
+    Registra un gasto y descuenta el dinero de la cuenta.
+
+    shift_id es opcional para permitir gastos administrativos que
+    no pertenecen a un turno. Si se proporciona, el turno debe estar abierto.
+    """
 
     if not category or not category.strip():
         raise ValueError("La categoría es obligatoria.")
@@ -53,6 +58,20 @@ def create_expense(
         if account is None:
             raise ValueError("La cuenta no existe o está inactiva.")
 
+        if shift_id is not None:
+            shift = connection.execute(
+                """
+                SELECT id
+                FROM cash_shifts
+                WHERE id = ?
+                  AND status = 'open'
+                """,
+                (shift_id,),
+            ).fetchone()
+
+            if shift is None:
+                raise ValueError("El turno no existe o ya está cerrado.")
+
         expense_number = _generate_expense_number(connection)
 
         cursor = connection.execute(
@@ -60,6 +79,7 @@ def create_expense(
             INSERT INTO expenses (
                 expense_number,
                 account_id,
+                shift_id,
                 category,
                 description,
                 amount,
@@ -67,11 +87,12 @@ def create_expense(
                 reference,
                 notes
             )
-            VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?)
             """,
             (
                 expense_number,
                 account_id,
+                shift_id,
                 category.strip(),
                 description.strip(),
                 amount,
@@ -104,8 +125,8 @@ def create_expense(
         connection.close()
 
 
-def get_all_expenses(include_cancelled=False):
-    """Consulta los gastos registrados."""
+def get_all_expenses(include_cancelled=False, shift_id=None):
+    """Consulta los gastos registrados, con filtro opcional por turno."""
 
     connection = get_connection()
 
@@ -115,6 +136,7 @@ def get_all_expenses(include_cancelled=False):
                 e.id,
                 e.expense_number,
                 e.account_id,
+                e.shift_id,
                 fa.account_name,
                 e.category,
                 e.description,
@@ -127,14 +149,21 @@ def get_all_expenses(include_cancelled=False):
             FROM expenses e
             INNER JOIN financial_accounts fa
                 ON fa.id = e.account_id
+            WHERE 1 = 1
         """
 
+        parameters = []
+
         if not include_cancelled:
-            query += " WHERE e.status != 'cancelled'"
+            query += " AND e.status != 'cancelled'"
+
+        if shift_id is not None:
+            query += " AND e.shift_id = ?"
+            parameters.append(shift_id)
 
         query += " ORDER BY e.id DESC"
 
-        return connection.execute(query).fetchall()
+        return connection.execute(query, parameters).fetchall()
 
     finally:
         connection.close()
@@ -152,6 +181,7 @@ def get_expense_by_id(expense_id):
                 e.id,
                 e.expense_number,
                 e.account_id,
+                e.shift_id,
                 fa.account_name,
                 e.category,
                 e.description,
@@ -201,8 +231,10 @@ def cancel_expense(expense_id):
             amount=expense["amount"],
             reference_type="expense_cancellation",
             reference_id=expense_id,
-            notes=f"Anulación de {expense['expense_number']}: "
-                  f"{expense['description']}",
+            notes=(
+                f"Anulación de {expense['expense_number']}: "
+                f"{expense['description']}"
+            ),
         )
 
         connection.execute(

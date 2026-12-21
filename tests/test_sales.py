@@ -7,6 +7,7 @@ from database.sales import (
     get_sale_by_id,
     cancel_sale,
 )
+from database.shifts import open_shift
 from database.financial_accounts import (
     create_financial_account,
     get_financial_account_by_id,
@@ -17,6 +18,13 @@ class TestSales(BaseTestCase):
 
     def setUp(self):
         super().setUp()
+
+        self.shift = open_shift(
+            shift_date="2026-12-21",
+            shift_type="morning",
+            opening_cash=50000,
+        )
+        self.shift_id = self.shift["id"]
 
         connection = get_connection()
 
@@ -91,6 +99,7 @@ class TestSales(BaseTestCase):
                     "quantity": 2,
                 }
             ],
+            shift_id=self.shift_id,
             payments=[
                 {
                     "account_id": self.account_id,
@@ -123,12 +132,11 @@ class TestSales(BaseTestCase):
 
         self.assertIsNotNone(result)
         self.assertEqual(result["sale"]["status"], "paid")
+        self.assertEqual(result["sale"]["shift_id"], self.shift_id)
         self.assertEqual(len(result["details"]), 1)
         self.assertEqual(len(result["payments"]), 1)
-        self.assertEqual(
-            result["payments"][0]["account_id"],
-            self.account_id,
-        )
+        self.assertEqual(result["payments"][0]["account_id"], self.account_id)
+        self.assertEqual(result["payments"][0]["shift_id"], self.shift_id)
 
     def test_sale_number_generation(self):
         first_sale = self.create_test_sale()
@@ -157,6 +165,7 @@ class TestSales(BaseTestCase):
                     "quantity": 2,
                 }
             ],
+            shift_id=self.shift_id,
             payments=[
                 {
                     "account_id": self.account_id,
@@ -168,7 +177,6 @@ class TestSales(BaseTestCase):
         )
 
         result = get_sale_by_id(sale_id)
-
         self.assertEqual(result["sale"]["status"], "partial")
 
     def test_pending_sale(self):
@@ -179,12 +187,12 @@ class TestSales(BaseTestCase):
                     "quantity": 1,
                 }
             ],
+            shift_id=self.shift_id,
             payments=[],
             third_party_id=self.customer_id,
         )
 
         result = get_sale_by_id(sale_id)
-
         self.assertEqual(result["sale"]["status"], "pending")
 
     def test_reject_payment_above_total(self):
@@ -196,6 +204,7 @@ class TestSales(BaseTestCase):
                         "quantity": 1,
                     }
                 ],
+                shift_id=self.shift_id,
                 payments=[
                     {
                         "account_id": self.account_id,
@@ -210,23 +219,13 @@ class TestSales(BaseTestCase):
 
     def test_sale_decreases_inventory(self):
         initial_stock = self.get_stock()
-
         self.create_test_sale()
-
-        self.assertEqual(
-            self.get_stock(),
-            initial_stock - 2,
-        )
+        self.assertEqual(self.get_stock(), initial_stock - 2)
 
     def test_sale_registers_financial_income(self):
         self.create_test_sale()
-
         account = get_financial_account_by_id(self.account_id)
-
-        self.assertEqual(
-            account["current_balance"],
-            self.product_price * 2,
-        )
+        self.assertEqual(account["current_balance"], self.product_price * 2)
 
     def test_reject_sale_without_stock(self):
         with self.assertRaises(ValueError):
@@ -237,6 +236,7 @@ class TestSales(BaseTestCase):
                         "quantity": 101,
                     }
                 ],
+                shift_id=self.shift_id,
                 payments=[],
                 third_party_id=self.customer_id,
             )
@@ -244,9 +244,32 @@ class TestSales(BaseTestCase):
         self.assertEqual(len(get_all_sales()), 0)
         self.assertEqual(self.get_stock(), 100)
 
+    def test_reject_sale_with_closed_shift(self):
+        from database.shifts import close_shift
+
+        close_shift(
+            shift_id=self.shift_id,
+            closing_cash=50000,
+            expected_cash=50000,
+        )
+
+        with self.assertRaises(ValueError):
+            create_sale(
+                items=[
+                    {
+                        "product_id": self.product_id,
+                        "quantity": 1,
+                    }
+                ],
+                shift_id=self.shift_id,
+                payments=[],
+                third_party_id=self.customer_id,
+            )
+
+        self.assertEqual(len(get_all_sales()), 0)
+
     def test_cancel_sale(self):
         sale_id = self.create_test_sale()
-
         result = cancel_sale(sale_id)
 
         self.assertTrue(result)
@@ -255,25 +278,19 @@ class TestSales(BaseTestCase):
 
     def test_cancel_sale_restores_inventory(self):
         initial_stock = self.get_stock()
-
         sale_id = self.create_test_sale()
         cancel_sale(sale_id)
-
         self.assertEqual(self.get_stock(), initial_stock)
 
     def test_cancel_sale_reverses_income(self):
         sale_id = self.create_test_sale()
-
         cancel_sale(sale_id)
-
         account = get_financial_account_by_id(self.account_id)
-
         self.assertEqual(account["current_balance"], 0)
 
     def test_get_sale_by_id(self):
         sale_id = self.create_test_sale()
         result = get_sale_by_id(sale_id)
-
         self.assertEqual(result["sale"]["id"], sale_id)
 
     def test_sale_uses_default_customer(self):
@@ -284,6 +301,7 @@ class TestSales(BaseTestCase):
                     "quantity": 1,
                 }
             ],
+            shift_id=self.shift_id,
             payments=[
                 {
                     "account_id": self.account_id,
@@ -294,11 +312,7 @@ class TestSales(BaseTestCase):
         )
 
         result = get_sale_by_id(sale_id)
-
-        self.assertEqual(
-            result["sale"]["third_party_id"],
-            self.customer_id,
-        )
+        self.assertEqual(result["sale"]["third_party_id"], self.customer_id)
 
 
 if __name__ == "__main__":

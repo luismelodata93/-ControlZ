@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS sales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sale_number TEXT NOT NULL UNIQUE,
     third_party_id INTEGER NOT NULL,
+    shift_id INTEGER,
     sale_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     subtotal INTEGER NOT NULL DEFAULT 0
@@ -149,7 +150,10 @@ CREATE TABLE IF NOT EXISTS sales (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (third_party_id)
-        REFERENCES third_parties(id)
+        REFERENCES third_parties(id),
+        
+    FOREIGN KEY (shift_id)
+    REFERENCES cash_shifts(id)
 );
 
 -- ==========================================
@@ -190,6 +194,7 @@ CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sale_id INTEGER NOT NULL,
     account_id INTEGER,
+    shift_id INTEGER,
 
     payment_method TEXT NOT NULL
         CHECK (
@@ -212,7 +217,10 @@ CREATE TABLE IF NOT EXISTS payments (
         REFERENCES sales(id),
 
     FOREIGN KEY (account_id)
-        REFERENCES financial_accounts(id)
+        REFERENCES financial_accounts(id),
+    
+    FOREIGN KEY (shift_id)
+    REFERENCES cash_shifts(id)
 );
 
 -- ==========================================
@@ -524,6 +532,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     expense_number TEXT NOT NULL UNIQUE,
 
     account_id INTEGER NOT NULL,
+    shift_id INTEGER,
 
     category TEXT NOT NULL,
 
@@ -546,7 +555,10 @@ CREATE TABLE IF NOT EXISTS expenses (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     FOREIGN KEY (account_id)
-        REFERENCES financial_accounts(id)
+        REFERENCES financial_accounts(id),
+    
+    FOREIGN KEY (shift_id)
+    REFERENCES cash_shifts(id)
 );
 
 
@@ -562,3 +574,51 @@ ON expenses(category);
 
 CREATE INDEX IF NOT EXISTS idx_expenses_status
 ON expenses(status);
+
+
+-- ============================================
+-- CONTROL DE TURNOS Y CIERRES DE CAJA
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS cash_shifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    shift_date TEXT NOT NULL,
+
+    shift_type TEXT NOT NULL
+        CHECK (shift_type IN ('morning', 'afternoon')),
+
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'closed')),
+
+    opening_cash INTEGER NOT NULL DEFAULT 0
+        CHECK (opening_cash >= 0),
+
+    closing_cash INTEGER
+        CHECK (closing_cash >= 0),
+
+    expected_cash INTEGER
+        CHECK (expected_cash >= 0),
+
+    cash_difference INTEGER,
+
+    opened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    closed_at TEXT,
+
+    notes TEXT,
+
+    opened_by INTEGER,
+    closed_by INTEGER,
+
+    FOREIGN KEY (opened_by) REFERENCES users(id),
+    FOREIGN KEY (closed_by) REFERENCES users(id),
+
+    UNIQUE (shift_date, shift_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cash_shifts_date
+ON cash_shifts(shift_date);
+
+CREATE INDEX IF NOT EXISTS idx_cash_shifts_status
+ON cash_shifts(status);
