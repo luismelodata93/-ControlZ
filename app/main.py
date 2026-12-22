@@ -1,12 +1,21 @@
+
+import sys
+
+from PySide6.QtWidgets import QApplication
+
 from database.connection import initialize_database
+from app.ui.main_window import MainWindow
 
 
 def main():
-    try:
-        initialize_database()
-        print("Base de datos ControlZ inicializada correctamente.")
-    except Exception as error:
-        print(f"Error al inicializar la base de datos: {error}")
+    initialize_database()
+
+    app = QApplication(sys.argv)
+
+    window = MainWindow()
+    window.show()
+
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
