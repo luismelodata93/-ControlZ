@@ -40,6 +40,8 @@ def get_all_third_parties(include_inactive=False):
                 p.business_name,
                 p.phone,
                 p.email,
+                p.address,
+                p.city,
                 tp.is_customer,
                 tp.is_supplier,
                 p.is_active,
@@ -78,6 +80,8 @@ def get_third_party_by_id(third_party_id):
                 p.business_name,
                 p.phone,
                 p.email,
+                p.address,
+                p.city,
                 p.is_active AS person_is_active,
                 tp.is_active AS third_party_is_active
             FROM third_parties tp

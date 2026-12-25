@@ -622,3 +622,117 @@ ON cash_shifts(shift_date);
 
 CREATE INDEX IF NOT EXISTS idx_cash_shifts_status
 ON cash_shifts(status);
+
+-- ============================================
+-- INVENTARIO POR UBICACIONES
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS inventory_locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    location TEXT NOT NULL
+        CHECK (location IN ('warehouse', 'store')),
+    stock_quantity REAL NOT NULL DEFAULT 0
+        CHECK (stock_quantity >= 0),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (product_id) REFERENCES products(id),
+
+    UNIQUE (product_id, location)
+);
+
+CREATE TABLE IF NOT EXISTS inventory_location_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    movement_type TEXT NOT NULL
+        CHECK (
+            movement_type IN (
+                'transfer_in',
+                'transfer_out',
+                'sale',
+                'damage',
+                'adjustment'
+            )
+        ),
+    source_location TEXT,
+    destination_location TEXT,
+    quantity REAL NOT NULL CHECK (quantity > 0),
+    reference TEXT,
+    shift_id INTEGER,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (product_id) REFERENCES products(id),
+    FOREIGN KEY (shift_id) REFERENCES cash_shifts(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inventory_locations_product
+ON inventory_locations(product_id);
+
+CREATE INDEX IF NOT EXISTS idx_location_movements_product
+ON inventory_location_movements(product_id);
+
+CREATE INDEX IF NOT EXISTS idx_location_movements_shift
+ON inventory_location_movements(shift_id);
+
+
+-- ============================================
+-- ENTREGAS Y LIQUIDACIONES POR TURNO
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS product_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shift_id INTEGER NOT NULL UNIQUE,
+    main_employee_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'settled')),
+    total_sales INTEGER NOT NULL DEFAULT 0,
+    total_damaged REAL NOT NULL DEFAULT 0,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    settled_at TEXT,
+
+    FOREIGN KEY (shift_id) REFERENCES cash_shifts(id),
+    FOREIGN KEY (main_employee_id) REFERENCES employees(id)
+);
+
+CREATE TABLE IF NOT EXISTS delivery_employees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_id INTEGER NOT NULL,
+    employee_id INTEGER NOT NULL,
+
+    FOREIGN KEY (delivery_id) REFERENCES product_deliveries(id),
+    FOREIGN KEY (employee_id) REFERENCES employees(id),
+
+    UNIQUE (delivery_id, employee_id)
+);
+
+CREATE TABLE IF NOT EXISTS delivery_details (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    delivered_quantity REAL NOT NULL
+        CHECK (delivered_quantity > 0),
+    returned_quantity REAL NOT NULL DEFAULT 0
+        CHECK (returned_quantity >= 0),
+    damaged_quantity REAL NOT NULL DEFAULT 0
+        CHECK (damaged_quantity >= 0),
+    sold_quantity REAL NOT NULL DEFAULT 0
+        CHECK (sold_quantity >= 0),
+    unit_price INTEGER NOT NULL
+        CHECK (unit_price >= 0),
+
+    FOREIGN KEY (delivery_id) REFERENCES product_deliveries(id),
+    FOREIGN KEY (product_id) REFERENCES products(id),
+
+    UNIQUE (delivery_id, product_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_deliveries_shift
+ON product_deliveries(shift_id);
+
+CREATE INDEX IF NOT EXISTS idx_delivery_details_delivery
+ON delivery_details(delivery_id);
+
+CREATE INDEX IF NOT EXISTS idx_delivery_employees_delivery
+ON delivery_employees(delivery_id);

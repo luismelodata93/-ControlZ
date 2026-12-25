@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 from database.connection import get_connection
 from database.financial_accounts import _register_financial_movement
 
@@ -9,6 +11,7 @@ def create_purchase_draft(
     payment_condition,
     discount=0,
     notes=None,
+    purchase_date=None,
 ):
     """
     Crea un borrador de compra sin modificar el inventario.
@@ -25,6 +28,16 @@ def create_purchase_draft(
 
     if discount < 0:
         raise ValueError("El descuento no puede ser negativo.")
+
+    if purchase_date is None:
+        purchase_date = date.today().isoformat()
+    elif isinstance(purchase_date, date):
+        purchase_date = purchase_date.isoformat()
+    else:
+        try:
+            purchase_date = datetime.strptime(str(purchase_date), "%Y-%m-%d").date().isoformat()
+        except ValueError as error:
+            raise ValueError("La fecha de compra debe tener el formato AAAA-MM-DD.") from error
 
     connection = get_connection()
 
@@ -128,6 +141,7 @@ def create_purchase_draft(
                 purchase_number,
                 third_party_id,
                 invoice_number,
+                purchase_date,
                 payment_condition,
                 subtotal,
                 discount,
@@ -135,12 +149,13 @@ def create_purchase_draft(
                 status,
                 notes
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)
             """,
             (
                 purchase_number,
                 third_party_id,
                 invoice_number.strip(),
+                purchase_date,
                 payment_condition,
                 subtotal,
                 discount,
@@ -440,6 +455,34 @@ def confirm_purchase(purchase_id, payments=None):
                     new_stock,
                     detail["product_id"],
                 ),
+            )
+
+            # La compra ingresa físicamente a Bodega.
+            warehouse = connection.execute(
+                """
+                SELECT stock_quantity
+                FROM inventory_locations
+                WHERE product_id = ?
+                  AND location = 'warehouse'
+                """,
+                (detail["product_id"],),
+            ).fetchone()
+
+            if warehouse is None:
+                raise ValueError(
+                    f"El producto {detail['product_id']} "
+                    "no tiene ubicación de Bodega inicializada."
+                )
+
+            connection.execute(
+                """
+                UPDATE inventory_locations
+                SET stock_quantity = stock_quantity + ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE product_id = ?
+                  AND location = 'warehouse'
+                """,
+                (detail["quantity"], detail["product_id"]),
             )
 
             connection.execute(
